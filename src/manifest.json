@@ -7,7 +7,7 @@
   "author": "YairDaniel",
   "stability": "beta",
   "entrypoint": "index.html",
-  "minAppVersion": "0.9.97",
+  "minAppVersion": "0.9.98.1",
   "sdkVersion": "1.x",
   "type": "webapp",
   "category": "Utilities",
@@ -17,7 +17,8 @@
     "network.access",
     "events.subscribe:theme.changed",
     "events.subscribe:settings.changed",
-    "reader.context_menu"
+    "reader.context_menu",
+    "app.startup_contributions"
   ],
   "network": {
     "enabled": true,
@@ -27,6 +28,16 @@
     ]
   },
   "contributes": {
+    "startup": {
+      "contextMenuItems": [
+        {
+          "id": "niqqud-selected",
+          "title": "ניקוד אוטומטי (דיקטה)",
+          "icon": "text_grammar_wand_24_regular",
+          "openPlugin": true
+        }
+      ]
+    },
     "toolTab": {
       "title": "ניקוד אוטומטי",
       "iconName": "text_grammar_wand_24_regular",

@@ -5,6 +5,10 @@
    מחרוזת שאין לה תרגום נשארת כמות שהיא. לכן מילון חלקי בטוח —
    הוא לעולם לא "משבש", רק מתרגם את מה שהוגדר.
 
+   הערה (העותק של תוסף זה): ברירת המחדל היא תרגום מפורש בלבד;
+   המצב האוטומטי (init(p,{auto:true})) נשאר זמין אך כבוי.
+   init אידמפוטנטי, I18n.onChange(fn) מעדכן רכיבים דינמיים.
+
    שני מצבי עבודה, שאפשר לשלב:
 
    1. אוטומטי (ברירת מחדל) — סורק את צמתי הטקסט של הדף ומחליף כל
@@ -31,7 +35,10 @@
   var lang = 'he';
   var dir  = 'rtl';
   var observer = null;
-  var auto = true;
+  var auto = false;     // ברירת מחדל: תרגום מפורש בלבד (data-i18n / I18n.t), בלי MutationObserver
+  var listeners = [];   // I18n.onChange
+  var settingsBound = false;
+  var localeSeq = 0;
 
   /* תגיות שאין לגעת בתוכן שלהן */
   var SKIP_TAGS = { SCRIPT: 1, STYLE: 1, TEXTAREA: 1, CODE: 1, PRE: 1 };
@@ -107,10 +114,14 @@
 
   /* ── מצב מפורש: data-i18n ── */
   function applyMarked(root) {
-    if (!dict) return;
+    // גם בעברית (dict=null): משחזר תוויות שתורגמו קודם, כך שעברית->אנגלית->עברית שלמה
     root.querySelectorAll('[data-i18n]').forEach(function (el) {
-      if (!el.dataset.i18nSrc) el.dataset.i18nSrc = el.textContent;
-      el.textContent = t(el.dataset.i18nSrc);
+      if (!el.dataset.i18nSrc) {
+        if (!dict) return;
+        el.dataset.i18nSrc = el.textContent;
+      }
+      var v = t(el.dataset.i18nSrc);
+      if (el.textContent !== v) el.textContent = v;
     });
     [['placeholder', 'data-i18n-placeholder'],
      ['title',       'data-i18n-title'],
@@ -123,10 +134,9 @@
   }
 
   function apply(root) {
-    if (!dict) return;
     root = root || document.body || document;
     applyMarked(root);
-    if (auto) { translateTextNodes(root); translateAttrs(root); }
+    if (auto && dict) { translateTextNodes(root); translateAttrs(root); }
   }
 
   /* עוקב אחרי תוכן שנוצר דינמית */
@@ -173,32 +183,44 @@
     document.documentElement.lang = lang;
     if (document.body) document.body.classList.toggle('ltr', dir === 'ltr');
 
-    if (!dict) return;
-    if (document.body) { apply(); startObserver(); }
-    else document.addEventListener('DOMContentLoaded', function () { apply(); startObserver(); });
+    if (observer && (!auto || !dict)) { observer.disconnect(); observer = null; }
+    if (document.body) finish();
+    else document.addEventListener('DOMContentLoaded', finish, { once: true });
+  }
+
+  function finish() {
+    apply();
+    if (auto) startObserver();
+    listeners.slice().forEach(function (fn) { try { fn(lang, dir); } catch (e) {} });
   }
 
   function init(payload, opts) {
-    if (opts && opts.auto === false) auto = false;
+    if (opts && typeof opts.auto === 'boolean') auto = opts.auto;
     var app = (payload && payload.app) || {};
     // language קיים מ-0.9.97; בגרסאות ישנות נגזר מ-locale, ואם אין — עברית
     var language = app.language ||
       (app.locale ? String(app.locale).split('-')[0] : 'he');
     setLanguage(language, app.textDirection);
-
-    // עדכון חי בשינוי שפה (דורש events.subscribe:settings.changed)
-    if (global.Otzaria && typeof global.Otzaria.on === 'function') {
-      global.Otzaria.on('settings.changed', function (data) {
-        if (!data || data.key !== 'key-settings-language') return;
-        global.Otzaria.call('app.getLocale').then(function (res) {
-          if (res && res.success && res.data) {
-            if (observer) { observer.disconnect(); observer = null; }
-            setLanguage(res.data.language, res.data.textDirection);
-          }
-        });
-      });
-    }
+    bindSettings();
   }
+
+  /* מאזין שפה יחיד, גם אחרי קריאות init חוזרות. אירוע שפה אחד =
+     קריאת app.getLocale אחת; תשובה מיושנת מתעלמת. */
+  function bindSettings() {
+    if (settingsBound) return;
+    if (!global.Otzaria || typeof global.Otzaria.on !== 'function') return;
+    settingsBound = true;
+    global.Otzaria.on('settings.changed', function (data) {
+      if (!data || data.key !== 'key-settings-language') return;
+      var my = ++localeSeq;
+      global.Otzaria.call('app.getLocale').then(function (res) {
+        if (my !== localeSeq) return;
+        if (res && res.success && res.data) setLanguage(res.data.language, res.data.textDirection);
+      }).catch(function () {});
+    });
+  }
+
+  function onChange(fn) { if (typeof fn === 'function') listeners.push(fn); }
 
   /* אתחול עצמי — אינו מניח ש-Otzaria כבר נטען.
 
@@ -241,6 +263,7 @@
     autoInit: autoInit,
     setLanguage: setLanguage,
     apply: apply,
+    onChange: onChange,
     t: t,
     get lang() { return lang; },
     get dir()  { return dir; },

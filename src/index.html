@@ -253,6 +253,12 @@
     }
     .copy-btn:hover { background: var(--otzaria-color-surface-container-highest); }
 
+    .stale-note { display: none; font-size: 0.74rem; margin-bottom: 6px;
+      color: var(--otzaria-color-on-surface-variant, #888); }
+    .stale-note.visible { display: block; }
+    /* השהיית הלשונית: אין אנימציה מיותרת */
+    html.paused .loading-bar-inner { animation-play-state: paused; }
+
     /* ── מידע ── */
     .info-card {
       background: var(--otzaria-color-surface-container-high, var(--otzaria-color-surface-container-highest));
@@ -349,7 +355,7 @@
   </div>
 
   <div class="btn-row">
-    <button class="btn btn-primary" id="btnNiqqud" onclick="runNiqqud()" data-i18n>✦ נקד טקסט</button>
+    <button class="btn btn-primary" id="btnNiqqud" onclick="runNiqqud()">✦ נקד טקסט</button>
     <button class="btn btn-tonal"   id="btnClear"  onclick="clearAll()" data-i18n>נקה</button>
   </div>
 
@@ -367,6 +373,7 @@
         <button class="copy-btn" onclick="copyResult()" data-i18n>העתק</button>
       </div>
     </div>
+    <div class="stale-note" id="staleNote"></div>
     <div class="result-box" id="resultBox"></div>
   </div>
 
@@ -384,6 +391,7 @@
   </div><!-- /.app-content -->
 </div><!-- /.app-shell -->
   <!-- otzaria-i18n:start -->
+<script src="core.js"></script>
 <script src="i18n/en.js"></script>
 <script src="i18n/i18n.js"></script>
 <!-- otzaria-i18n:end -->
@@ -391,229 +399,256 @@
     /* ═══════════════════════════════
        ערכת צבעים
     ═══════════════════════════════ */
-    (function () {
-      function applyTheme(theme) {
-        if (!theme) return;
-        const root = document.documentElement;
-        const cs   = theme.colorScheme || {};
-        const map  = {
-          '--otzaria-color-primary':                   cs.primary,
-          '--otzaria-color-on-primary':                cs.onPrimary,
-          '--otzaria-color-secondary':                 cs.secondary,
-          '--otzaria-color-on-secondary':              cs.onSecondary,
-          '--otzaria-color-surface':                   cs.surface,
-          '--otzaria-color-on-surface':                cs.onSurface,
-          '--otzaria-color-surface-container-highest': cs.surfaceContainerHighest,
-          '--otzaria-color-surface-container-high':    cs.surfaceContainerHigh,
-          '--otzaria-color-on-surface-variant':        cs.onSurfaceVariant,
-          '--otzaria-color-outline':                   cs.outline,
-          '--otzaria-color-outline-variant':           cs.outline,
-          '--otzaria-color-error':                     cs.error,
-          '--otzaria-color-on-error':                  cs.onError,
-        };
-        Object.entries(map).forEach(([k, v]) => { if (v) root.style.setProperty(k, v); });
+    function applyTheme(theme) {
+      if (!theme) return;
+      const root = document.documentElement;
+      const cs   = theme.colorScheme || {};
+      const map  = {
+        '--otzaria-color-primary':                   cs.primary,
+        '--otzaria-color-on-primary':                cs.onPrimary,
+        '--otzaria-color-secondary':                 cs.secondary,
+        '--otzaria-color-on-secondary':              cs.onSecondary,
+        '--otzaria-color-surface':                   cs.surface,
+        '--otzaria-color-on-surface':                cs.onSurface,
+        '--otzaria-color-surface-container-highest': cs.surfaceContainerHighest,
+        '--otzaria-color-surface-container-high':    cs.surfaceContainerHigh,
+        '--otzaria-color-on-surface-variant':        cs.onSurfaceVariant,
+        '--otzaria-color-outline':                   cs.outline,
+        '--otzaria-color-outline-variant':           cs.outline,
+        '--otzaria-color-error':                     cs.error,
+        '--otzaria-color-on-error':                  cs.onError,
+      };
+      Object.entries(map).forEach(([k, v]) => { if (v) root.style.setProperty(k, v); });
 
-        const t = theme.typography || {};
-        // גופן וגודל לפי בחירת המשתמש באוצריא — אין לקבע ערכים
-        if (t.fontFamily) root.style.setProperty('--font-main', `'${t.fontFamily}', 'David', serif`);
-        if (t.fontSize)   root.style.setProperty('--font-size',   t.fontSize   + 'px');
-        if (t.lineHeight) root.style.setProperty('--line-height', t.lineHeight);
-      }
-
-      if (window.Otzaria) {
-        Otzaria.on('plugin.boot',   p => { I18n.init(p); applyTheme(p.theme); });
-        Otzaria.on('theme.changed', t => applyTheme(t));
-      }
-    })();
+      const t = theme.typography || {};
+      // גופן וגודל לפי בחירת המשתמש באוצריא — אין לקבע ערכים
+      if (t.fontFamily) root.style.setProperty('--font-main', `'${t.fontFamily}', 'David', serif`);
+      if (t.fontSize)   root.style.setProperty('--font-size',   t.fontSize   + 'px');
+      if (t.lineHeight) root.style.setProperty('--line-height', t.lineHeight);
+    }
 
     /* ═══════════════════════════════
-       ג'אנר
+       מצב
     ═══════════════════════════════ */
+    const GENRES = ['modern', 'rabbinic', 'talmud', 'modernpoetry', 'medievalpoetry'];
+    const $ = id => document.getElementById(id);
+    const MAX_INPUT = NikudCore.LIMITS.MAX_INPUT;
+
     let selectedGenre = 'modern';
+    let busy = false;
+    let errorState = null;      // { code, status } — מתורגם מחדש בהחלפת שפה
+    let resultState = null;     // { input, genre, text } — הקשר בין התוצאה לקלט שיצר אותה
+
     function setGenre(btn) {
-      document.querySelectorAll('.genre-chip').forEach(c => c.classList.remove('active'));
-      btn.classList.add('active');
-      selectedGenre = btn.dataset.genre;
+      applyGenre(btn.dataset.genre);
+      refreshStale();
+      scheduleSave();
+    }
+    function applyGenre(g) {
+      if (GENRES.indexOf(g) < 0) return;
+      selectedGenre = g;
+      document.querySelectorAll('.genre-chip').forEach(c =>
+        c.classList.toggle('active', c.dataset.genre === g));
     }
 
-    /* ═══════════════════════════════
-       ספירת תווים
-    ═══════════════════════════════ */
-    document.getElementById('inputText').addEventListener('input', updateCharCount);
     function updateCharCount() {
-      document.getElementById('charCount').textContent =
-        document.getElementById('inputText').value.length.toLocaleString('he');
+      $('charCount').textContent = $('inputText').value.length.toLocaleString('he');
     }
+    $('inputText').addEventListener('input', () => { updateCharCount(); refreshStale(); scheduleSave(); });
 
     /* ═══════════════════════════════
-       תפריט הקשר
-    ═══════════════════════════════ */
-    if (window.Otzaria) {
-      // המאזין נרשם מיד ולא בתוך ה-boot: כשהלחיצה בתפריט היא שפותחת את
-      // התוסף, האירוע נמסר סמוך לסיום ה-boot — רישום אחרי await עלול לפספס
-      Otzaria.on('reader.context_menu_item_clicked', async (data) => {
-        if (data.itemId !== 'niqqud-selected') return;
-        if (!data.selectedText?.trim()) {
-          await Otzaria.call('ui.showMessage', { message: I18n.t('יש לסמן טקסט לפני ניקוד') });
-          return;
-        }
-        document.getElementById('inputText').value = data.selectedText;
-        updateCharCount();
-        runNiqqud();
-      });
-
-      Otzaria.on('plugin.boot', async () => {
-        try {
-          await Otzaria.call('reader.addContextMenuItem', {
-            id:    'niqqud-selected',
-            label: I18n.t('ניקוד אוטומטי (דיקטה)'),
-            icon:  'text_grammar_wand_24_regular',
-            // חובה: בלי openPlugin הלחיצה אינה מעבירה לדף התוסף, ותוסף שאינו
-            // רץ ברקע לעולם לא יקבל את האירוע — הלחיצה תיראה כאילו לא קרה כלום
-            openPlugin: true
-          });
-        } catch (e) {
-          console.warn('לא ניתן לרשום פריט תפריט הקשר:', e);
-        }
-      });
-    }
-
-    /* ═══════════════════════════════
-       Dicta API
+       מנהל הניקוד
     ═══════════════════════════════ */
     const DICTA_ENDPOINTS = [
       'https://nakdan-u1-0.loadbalancer.dicta.org.il/api',
       'https://nakdan-5-1.loadbalancer.dicta.org.il/api'
     ];
     const DICTA_API_KEY = 'c2d29262-882b-41e3-be0f-2f2a8c644f00';
-    const METEG = '\u05BD';
 
-    /* network.fetch removed in Otzaria 0.9.98 (returns error.unknown_method) --
-       replacement is network.fetchStream, which returns an AsyncIterable of
-       chunks instead of a single response. This wrapper buffers them back
-       into one response. */
-    async function fetchText(url, options) {
-      let meta = null, body = '';
-      for await (const chunk of Otzaria.call('network.fetchStream', { url, ...(options || {}) })) {
-        if (chunk.type === 'response') meta = chunk;
-        else if (chunk.type === 'data') body += chunk.body;
+    /* network.fetch הוסר באוצריא 0.9.98; network.fetchStream מחזיר AsyncIterable.
+       fetch() ישיר חסום ע"י CORS (origin=null מ-file://). */
+    const manager = NikudCore.createManager({
+      call: (method, params) => Otzaria.call(method, params),
+      endpoints: DICTA_ENDPOINTS,
+      apiKey: DICTA_API_KEY,
+      hooks: {
+        onStart() { setLoading(true); hideError(); hideResult(); },
+        onResult(op, text) {
+          resultState = { input: op.text, genre: op.genre, text };
+          showResult(text);
+          scheduleSave(true);
+          notify('ui.showSuccess', I18n.t('הניקוד הושלם בהצלחה!'));
+        },
+        onError(op, err) {
+          showError({ code: err && err.code, status: err && err.status });
+          notify('ui.showError', errorMessage(errorState));
+        },
+        onIdle() { setLoading(false); }
       }
-      if (!meta) throw new Error('no response');
-      return { status: meta.status, ok: meta.ok, headers: meta.headers, body };
+    });
+
+    /* משוב משני: לא ממתינים לו, וכשל בו אינו משנה תוצאה או משאיר loading */
+    function notify(method, message) {
+      if (!window.Otzaria) return;
+      try { Promise.resolve(Otzaria.call(method, { message })).catch(() => {}); } catch (e) {}
     }
 
-    async function callDicta(text) {
-      const body = JSON.stringify({
-        task:            'nakdan',
-        data:            text,
-        genre:           selectedGenre,
-        addmorph:        true,
-        keepmetagim:     true,
-        useTokenization: true,
-        keepqq:          false,
-        nodageshdefmem:  false,
-        patachma:        false,
-        matchpartial:    true,
-        userData:        'gave permission'
-      });
-
-      let lastError;
-      for (const url of DICTA_ENDPOINTS) {
-        try {
-          /* fetch() ישיר חסום ע"י CORS (origin=null מ-file://) — יש להשתמש ב-network.fetchStream שרץ בצד אוצריא */
-          const res = await fetchText(url, {
-            method:  'POST',
-            headers: {
-              'Content-Type': 'application/json;charset=UTF-8',
-              'apiKey':        DICTA_API_KEY
-            },
-            body
-          });
-          if (!res.ok) {
-            lastError = new Error(`שגיאת שרת דיקטה (${res.status})${res.body ? ': ' + res.body.slice(0, 200) : ''}`);
-            continue;
-          }
-          const json = JSON.parse(res.body);
-          return extractNiqqud(json.data);
-        } catch (err) {
-          lastError = err;
-        }
+    function runNiqqud() {
+      const res = manager.request({ text: $('inputText').value, genre: selectedGenre });
+      if (res.status === 'invalid') {
+        showError({ code: res.reason === 'too_long' ? 'too_long' : 'empty' });
+        return;
       }
-      throw lastError || new Error(I18n.t('כל השרתים לא זמינים'));
+      setLoading(true);       // started / queued / joined
     }
 
-    /* זהה לפונקציית extract_word ב-nakdan.py */
-    function extractNiqqud(data) {
-      return data.map(item => {
-        const options = item?.nakdan?.options;
-        if (options && options.length > 0) {
-          return options[0].w
-            .replace(/\|/g, '')
-            .replace(new RegExp(METEG, 'g'), '');
-        }
-        return item?.nakdan?.word || item?.str || '';
-      }).join('');
-    }
-
-    /* ═══════════════════════════════
-       הרצת ניקוד
-    ═══════════════════════════════ */
-    async function runNiqqud() {
-      const text = document.getElementById('inputText').value.trim();
-      if (!text)          { showError(I18n.t('יש להזין טקסט לניקוד.')); return; }
-      if (text.length > 5000) { showError(I18n.t('הטקסט ארוך מדי. מקסימום 5,000 תווים.')); return; }
-
-      setLoading(true);
-      hideError();
-      hideResult();
-
-      try {
-        const result = await callDicta(text);
-        showResult(result);
-        if (window.Otzaria) await Otzaria.call('ui.showSuccess', { message: I18n.t('הניקוד הושלם בהצלחה!') });
-      } catch (err) {
-        const msg = I18n.t('שגיאה:') + ' ' + (err.message || I18n.t('לא ניתן להתחבר לשרת דיקטה'));
-        showError(msg);
-        if (window.Otzaria) await Otzaria.call('ui.showError', { message: msg });
-      } finally {
-        setLoading(false);
+    function errorMessage(e) {
+      let detail;
+      switch (e && e.code) {
+        case 'empty':        return I18n.t('יש להזין טקסט לניקוד.');
+        case 'too_long':     return I18n.t('הטקסט ארוך מדי. מקסימום 5,000 תווים.');
+        case 'http':         detail = I18n.t('שגיאת שרת דיקטה') + ' (' + e.status + ')'; break;
+        case 'timeout':      detail = I18n.t('הבקשה נמשכה זמן רב מדי'); break;
+        case 'too_large':    detail = I18n.t('תשובת השרת גדולה מדי'); break;
+        case 'bad_response': detail = I18n.t('תשובת השרת אינה תקינה'); break;
+        case 'forbidden':    detail = I18n.t('אין הרשאה לפנות לשרת דיקטה'); break;
+        default:             detail = I18n.t('לא ניתן להתחבר לשרת דיקטה');
       }
+      return I18n.t('שגיאה:') + ' ' + detail;
     }
 
     /* ═══════════════════════════════
        UI helpers
     ═══════════════════════════════ */
+    function renderButton() {
+      const btn = $('btnNiqqud');
+      btn.disabled    = busy;
+      btn.textContent = I18n.t(busy ? '⏳ מעבד...' : '✦ נקד טקסט');
+    }
     function setLoading(on) {
-      document.getElementById('loadingBar').classList.toggle('active', on);
-      const btn = document.getElementById('btnNiqqud');
-      btn.disabled    = on;
-      btn.textContent = I18n.t(on ? '⏳ מעבד...' : '✦ נקד טקסט');
+      if (busy === on) return;
+      busy = on;
+      $('loadingBar').classList.toggle('active', on);
+      renderButton();
     }
     function showResult(text) {
-      document.getElementById('resultBox').textContent = text;
-      document.getElementById('resultSection').classList.add('visible');
+      $('resultBox').textContent = text;
+      $('resultSection').classList.add('visible');
+      refreshStale();
     }
-    function hideResult() { document.getElementById('resultSection').classList.remove('visible'); }
-    function showError(msg) {
-      const b = document.getElementById('errorBox');
-      b.textContent = msg;
+    function hideResult() { $('resultSection').classList.remove('visible'); }
+    function showError(e) {
+      errorState = e;
+      const b = $('errorBox');
+      b.textContent = errorMessage(e);
       b.classList.add('visible');
     }
-    function hideError() { document.getElementById('errorBox').classList.remove('visible'); }
+    function hideError() {
+      errorState = null;
+      $('errorBox').classList.remove('visible');
+    }
+    /* תוצאה שאינה תואמת לקלט/סגנון הנוכחיים מסומנת, לא מוצגת כתואמת */
+    function refreshStale() {
+      const n = $('staleNote');
+      const stale = !!resultState &&
+        (resultState.input !== $('inputText').value.trim() || resultState.genre !== selectedGenre);
+      n.textContent = stale ? I18n.t('התוצאה מתייחסת לטקסט או לסגנון קודם') : '';
+      n.classList.toggle('visible', stale);
+    }
     function clearAll() {
-      document.getElementById('inputText').value = '';
+      manager.cancel();
+      resultState = null;
+      $('inputText').value = '';
+      $('resultBox').textContent = '';
       updateCharCount();
       hideResult();
       hideError();
+      refreshStale();
+      setLoading(false);
+      scheduleSave(true);
     }
     async function copyResult() {
-      const text = document.getElementById('resultBox').textContent;
+      const text = $('resultBox').textContent;
       try {
         await navigator.clipboard.writeText(text);
-        if (window.Otzaria) await Otzaria.call('ui.showSuccess', { message: I18n.t('הטקסט הועתק ללוח!') });
+        notify('ui.showSuccess', I18n.t('הטקסט הועתק ללוח!'));
       } catch {
-        if (window.Otzaria) await Otzaria.call('ui.showError',   { message: I18n.t('לא ניתן להעתיק') });
+        notify('ui.showError', I18n.t('לא ניתן להעתיק'));
       }
+    }
+
+    /* החלפת שפה: רכיבים דינמיים מתרנדרים מחדש ממצב, לא מסריקת DOM */
+    I18n.onChange(() => {
+      renderButton();
+      if (errorState) $('errorBox').textContent = errorMessage(errorState);
+      refreshStale();
+    });
+
+    /* ═══════════════════════════════
+       שמירת מצב לשחזור / פינוי
+    ═══════════════════════════════ */
+    let saveTimer = null;
+    const saver = NikudCore.createStateSaver({
+      save: state => Otzaria.call('plugin.setRestoreState', { state }),
+      getState: () => ({ input: $('inputText').value, genre: selectedGenre, result: resultState }),
+      onStatus: st => { if (!st.ok) console.warn('שמירת מצב שחזור נכשלה:', st.reason); }
+    });
+    function scheduleSave(immediate) {
+      if (!window.Otzaria) return;
+      if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
+      if (immediate) { saver.flush(); return; }
+      saveTimer = setTimeout(() => { saveTimer = null; saver.flush(); }, 500);
+    }
+    function flushSave() { scheduleSave(true); }
+
+    function restoreFrom(restore) {
+      const st = restore && NikudCore.parseState(restore.state, GENRES);
+      if (!st) return;
+      $('inputText').value = st.input;
+      updateCharCount();
+      applyGenre(st.genre);
+      if (st.result) { resultState = st.result; showResult(st.result.text); }
+    }
+
+    /* ═══════════════════════════════
+       אירועי אוצריא
+    ═══════════════════════════════ */
+    if (window.Otzaria) {
+      /* ניקוד מתפריט ההקשר. הפריט עצמו מוצהר במניפסט (contributes.startup),
+         ולכן אינו נרשם כאן ואינו מחזיק את המופע. המאזין נרשם מיד ולא בתוך
+         ה-boot: כשהלחיצה היא שפותחת את התוסף, האירוע נמסר סמוך לסיום ה-boot. */
+      Otzaria.on('reader.context_menu_item_clicked', (data) => {
+        if (!data || data.itemId !== 'niqqud-selected') return;
+        const sel = data.selectedText;
+        if (typeof sel !== 'string' || !sel.trim()) {
+          notify('ui.showMessage', I18n.t('יש לסמן טקסט לפני ניקוד'));
+          return;
+        }
+        // בדיקה לפני ההצבה בשדה: הצבה תכנותית עוקפת את maxlength
+        if (sel.length > MAX_INPUT) {
+          showError({ code: 'too_long' });
+          return;
+        }
+        $('inputText').value = sel;
+        updateCharCount();
+        runNiqqud();
+        scheduleSave();
+      });
+
+      /* I18n מאותחל רק ב-i18n.js (autoInit); כאן — ערכת צבעים ושחזור */
+      Otzaria.on('plugin.boot', (p) => {
+        applyTheme(p.theme);
+        restoreFrom(p.restore);
+        // מצב שמור (גם ריק) הוא מה שמאפשר פינוי של ה-WebView
+        scheduleSave(true);
+      });
+      Otzaria.on('theme.changed', t => applyTheme(t));
+      Otzaria.on('plugin.suspended', () => {
+        document.documentElement.classList.add('paused');
+        flushSave();
+      });
+      Otzaria.on('plugin.resumed', () => document.documentElement.classList.remove('paused'));
+      window.addEventListener('pagehide', () => manager.cancel());
     }
   </script>
 </body>
