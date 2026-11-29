@@ -24,8 +24,13 @@
     TOTAL_BUDGET_MS: 45000,      // deadline אחד לכל הפעולה, כולל fallback והמתנה
     ATTEMPT_MS: 25000,           // תקרה לניסיון בודד (משאירה זמן ל-fallback)
     MAX_RETRY_AFTER_MS: 10000,   // המתנה מרבית שנכבד ב-429
-    STATE_MAX_BYTES: 65536       // מגבלת המארח ל-setRestoreState (UTF-8)
+    STATE_MAX_BYTES: 65536,      // מגבלת המארח ל-setRestoreState (UTF-8)
+    CACHE_TTL_MS: 300000         // תוקף התוצאה האחרונה בזיכרון (5 דקות)
   };
+
+  /* גרסת צורת הבקשה לשרת (כל הפרמטרים הקבועים ב-attempt). חלק ממפתח
+     ה-cache: שינוי בפרמטר שמשפיע על הפלט חייב להעלות אותה. */
+  var REQUEST_SHAPE = 'v1';
 
   var METEG_OR_PIPE = /[|ֽ]/g;   // '|' ומתג — regex קבוע ולא בכל token
 
@@ -181,7 +186,10 @@
     var seq = 0;
     var current = null;   // הפעולה הלוגית הפעילה (כולל כזו שבוטלה וטרם נסגרה)
     var pending = null;   // בקשה ממתינה אחת: הבחירה החדשה ביותר
-    var stats = { started: 0, attempts: 0 };
+    var stats = { started: 0, attempts: 0, cacheHits: 0 };
+    /* תוצאה אחרונה אחת בלבד (טקסט סופי, לא raw JSON), עם תוקף.
+       מפתח = צורת בקשה + ז'אנר + טקסט. מתנקה ב-cancel (Clear) וב-force. */
+    var last = null;   // { key, text, at }
 
     function fire(name, a, b) {
       try { if (hooks[name]) hooks[name](a, b); } catch (e) { /* UI לא מפיל את המנהל */ }
@@ -195,6 +203,17 @@
       if (!v.ok) return { status: 'invalid', reason: v.reason };
       var genre = (req && req.genre) || 'modern';
       var key = makeKey(v.text, genre);
+
+      if (req && req.force) last = null;       // חישוב חדש לפי דרישה
+      if (last && now() - last.at > LIMITS.CACHE_TTL_MS) last = null;
+      if (last && last.key === key && !(current && !current.cancelled && current.key === key)) {
+        // בחירה אחרונה מנצחת: מבטלים פעולה אחרת, מחזירים את התוצאה בלי POST
+        pending = null;
+        if (current && !current.cancelled) cancelOp(current);
+        stats.cacheHits++;
+        fire('onResult', { id: ++seq, text: v.text, genre: genre, cached: true }, last.text);
+        return { status: 'cached' };
+      }
 
       if (current && !current.cancelled && current.key === key) {
         pending = null;                       // הבחירה האחרונה היא הפעילה
@@ -219,6 +238,7 @@
     /* ביטול מלא: הפעולה הפעילה והבקשה הממתינה */
     function cancel() {
       pending = null;
+      last = null;
       if (current) cancelOp(current);
     }
 
@@ -229,7 +249,10 @@
       stats.started++;
       fire('onStart', op);
       execute(op).then(function (text) {
-        if (live(op)) fire('onResult', op, text);
+        if (live(op)) {
+          last = { key: op.key, text: text, at: now() };
+          fire('onResult', op, text);
+        }
       }, function (err) {
         if (live(op) && !(err && err.code === 'cancelled')) fire('onError', op, err);
       }).then(function () {
@@ -351,7 +374,7 @@
       request: request,
       cancel: cancel,
       get busy() { return !!current || !!pending; },
-      get stats() { return { started: stats.started, attempts: stats.attempts }; }
+      get stats() { return { started: stats.started, attempts: stats.attempts, cacheHits: stats.cacheHits }; }
     };
   }
 

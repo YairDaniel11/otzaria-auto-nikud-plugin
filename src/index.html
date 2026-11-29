@@ -355,7 +355,7 @@
   </div>
 
   <div class="btn-row">
-    <button class="btn btn-primary" id="btnNiqqud" onclick="runNiqqud()">✦ נקד טקסט</button>
+    <button class="btn btn-primary" id="btnNiqqud" onclick="runNiqqud(event)" title="Shift + לחיצה: חישוב מחדש" data-i18n-title="Shift + לחיצה: חישוב מחדש">✦ נקד טקסט</button>
     <button class="btn btn-tonal"   id="btnClear"  onclick="clearAll()" data-i18n>נקה</button>
   </div>
 
@@ -474,6 +474,7 @@
       hooks: {
         onStart() { setLoading(true); hideError(); hideResult(); },
         onResult(op, text) {
+          hideError();
           resultState = { input: op.text, genre: op.genre, text };
           showResult(text);
           scheduleSave(true);
@@ -493,13 +494,15 @@
       try { Promise.resolve(Otzaria.call(method, { message })).catch(() => {}); } catch (e) {}
     }
 
-    function runNiqqud() {
-      const res = manager.request({ text: $('inputText').value, genre: selectedGenre });
+    function runNiqqud(ev) {
+      // Shift+לחיצה: מדלג על התוצאה האחרונה השמורה ומחשב מחדש
+      const res = manager.request({ text: $('inputText').value, genre: selectedGenre,
+                                    force: !!(ev && ev.shiftKey) });
       if (res.status === 'invalid') {
         showError({ code: res.reason === 'too_long' ? 'too_long' : 'empty' });
         return;
       }
-      setLoading(true);       // started / queued / joined
+      if (res.status !== 'cached') setLoading(true);   // started / queued / joined
     }
 
     function errorMessage(e) {
@@ -604,6 +607,8 @@
     function restoreFrom(restore) {
       const st = restore && NikudCore.parseState(restore.state, GENRES);
       if (!st) return;
+      // אירוע תפריט שהקדים את ה-boot כבר הציב קלט חדש: לא דורסים אותו
+      if (manager.busy || $('inputText').value) return;
       $('inputText').value = st.input;
       updateCharCount();
       applyGenre(st.genre);

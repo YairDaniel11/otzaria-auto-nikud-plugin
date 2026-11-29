@@ -288,3 +288,49 @@ test('saver: כתיבה אחת בכל רגע, כשל משאיר חי, והעדכ
   assert.strictEqual(s.lastOk, true);
   assert.strictEqual(saved[saved.length - 1], 'c');
 });
+
+/* ── תוצאה אחרונה בזיכרון (סעיף 11) ── */
+const okStream = w => stream([resp(), data(okJson([w]))]);
+
+test('cache: חזרה זהה אינה שולחת POST; ז\'אנר אחר, force ו-Clear כן', async () => {
+  const { m, ev, calls } = setup(() => okStream('שָׁלוֹם'));
+  m.request({ text: 'שלום', genre: 'modern' });
+  for (let i = 0; i < 10; i++) await tick();
+  assert.strictEqual(calls.length, 1);
+  assert.strictEqual(m.request({ text: 'שלום', genre: 'modern' }).status, 'cached');
+  assert.strictEqual(calls.length, 1);
+  assert.deepStrictEqual(ev.results, ['שָׁלוֹם', 'שָׁלוֹם']);
+  // ז'אנר שונה: חישוב חדש
+  assert.strictEqual(m.request({ text: 'שלום', genre: 'talmud' }).status, 'started');
+  for (let i = 0; i < 10; i++) await tick();
+  assert.strictEqual(calls.length, 2);
+  // force: חישוב חדש גם כשיש cache
+  assert.strictEqual(m.request({ text: 'שלום', genre: 'talmud', force: true }).status, 'started');
+  for (let i = 0; i < 10; i++) await tick();
+  assert.strictEqual(calls.length, 3);
+  // Clear משחרר את ה-cache
+  m.cancel();
+  assert.strictEqual(m.request({ text: 'שלום', genre: 'talmud' }).status, 'started');
+});
+
+test('cache: תוקף מוגבל, ורק תוצאה אחת נשמרת', async () => {
+  const { m, clock, calls } = setup(() => okStream('א'));
+  m.request({ text: 'א', genre: 'modern' });
+  for (let i = 0; i < 10; i++) await tick();
+  m.request({ text: 'ב', genre: 'modern' });
+  for (let i = 0; i < 10; i++) await tick();
+  assert.strictEqual(calls.length, 2);
+  // 'א' כבר אינו שמור (רק האחרונה)
+  assert.strictEqual(m.request({ text: 'א', genre: 'modern' }).status, 'started');
+  for (let i = 0; i < 10; i++) await tick();
+  clock.advance(C.LIMITS.CACHE_TTL_MS + 1);
+  assert.strictEqual(m.request({ text: 'א', genre: 'modern' }).status, 'started');
+});
+
+test('cache: שגיאה לא נשמרת ולא מוצגת תוצאה ישנה', async () => {
+  let n = 0;
+  const { m, calls } = setup(() => (n++ === 0 ? stream([resp(400)]) : okStream('א')));
+  m.request({ text: 'א', genre: 'modern' });
+  for (let i = 0; i < 10; i++) await tick();
+  assert.strictEqual(m.request({ text: 'א', genre: 'modern' }).status, 'started');
+});

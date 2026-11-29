@@ -3,6 +3,7 @@
    נשארת בעברית (נפילה טבעית). */
 window.TRANSLATIONS = window.TRANSLATIONS || {};
 window.TRANSLATIONS["en"] = {
+  "Shift + לחיצה: חישוב מחדש": "Shift + click: recompute",
   "\"ניקוד אוטומטי\"": "\"Automatic Nikud\"",
   "/ 5,000 תווים": "/ 5,000 characters",
   "Powered by Dicta NLP · האוניברסיטה העברית בירושלים": "Powered by Dicta NLP · The Hebrew University of Jerusalem",
